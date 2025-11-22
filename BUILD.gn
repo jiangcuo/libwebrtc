@@ -1,8 +1,9 @@
 import("../webrtc.gni")
 
 declare_args() {
-  libwebrtc_intel_media_sdk = false
+  libwebrtc_intel_media_sdk = true
   libwebrtc_desktop_capture = true
+  libwebrtc_ffmpeg_hw = true  # Enable FFmpeg hardware decoding
 }
 
 if (is_android) {
@@ -156,6 +157,14 @@ rtc_shared_library("libwebrtc") {
     "src/rtc_video_track_impl.cc",
     "src/rtc_video_track_impl.h",
     "src/rtc_logging.cc",
+    
+    # FFmpeg hardware decoding module
+    "src/ffmpeg_hw/ffmpeg_hw_context.h",
+    "src/ffmpeg_hw/ffmpeg_hw_context.cc",
+    "src/ffmpeg_hw/ffmpeg_hw_decoder.h",
+    "src/ffmpeg_hw/ffmpeg_hw_decoder.cc",
+    "src/ffmpeg_hw/ffmpeg_hw_decoder_factory.h",
+    "src/ffmpeg_hw/ffmpeg_hw_decoder_factory.cc",
   ]
 
   # intel media sdk
@@ -204,6 +213,31 @@ rtc_shared_library("libwebrtc") {
       "/ignore:4098",
       "/ignore:4099",
     ]
+  }
+
+  # FFmpeg hardware decoding
+  if (libwebrtc_ffmpeg_hw) {
+    defines += [ "USE_FFMPEG_HW_DECODER" ]
+    
+    include_dirs += [ "third_party/ffmpeg/include" ]
+    
+    if (is_win) {
+      libs += [
+        "third_party/ffmpeg/lib/avcodec_webrtc.lib",
+        "third_party/ffmpeg/lib/avutil_webrtc.lib",
+        "third_party/ffmpeg/lib/swscale_webrtc.lib",
+        "d3d11.lib",
+        "dxgi.lib",
+      ]
+    } else if (is_linux) {
+      libs += [
+        "third_party/ffmpeg/lib/libavcodec_webrtc.so",
+        "third_party/ffmpeg/lib/libavutil_webrtc.so",
+        "third_party/ffmpeg/lib/libswscale_webrtc.so",
+        "va",
+        "va-drm",
+      ]
+    }
   }
 
   if (is_win && is_clang) {

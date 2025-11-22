@@ -22,6 +22,10 @@
 #if defined(WEBRTC_IOS)
 #include "engine/sdk/objc/Framework/Classes/videotoolboxvideocodecfactory.h"
 #endif
+// 新增：FFmpeg 硬件解码器
+#if defined(USE_FFMPEG_HW_DECODER)
+#include "src/ffmpeg_hw/ffmpeg_hw_decoder_factory.h"
+#endif
 #include <api/task_queue/default_task_queue_factory.h>
 
 namespace libwebrtc {
@@ -41,6 +45,49 @@ std::unique_ptr<webrtc::VideoDecoderFactory> CreateIntelVideoDecoderFactory() {
   return std::make_unique<owt::base::MSDKVideoDecoderFactory>();
 }
 #endif
+
+// 创建智能解码器工厂（带回退机制）
+std::unique_ptr<webrtc::VideoDecoderFactory> CreateSmartVideoDecoderFactory() {
+  
+#if defined(_WIN32)
+  // Windows 平台优先级
+  
+  // 1. 优先尝试 Intel Media SDK（仅 Intel CPU）
+#if defined(USE_INTEL_MEDIA_SDK)
+  // 先检查 Intel Media SDK 是否可用
+  if (owt::base::MediaCapabilities::Get()) {
+    RTC_LOG(LS_INFO) << "Intel Media SDK available, using it (priority 1)";
+    return std::make_unique<owt::base::MSDKVideoDecoderFactory>();
+  }
+#endif
+
+#if defined(USE_FFMPEG_HW_DECODER)
+  // 2. 尝试 FFmpeg D3D11VA（支持所有硬件）
+  auto ffmpeg_factory = std::make_unique<ffmpeg_hw::FFmpegHWDecoderFactory>();
+  if (ffmpeg_factory->IsHardwareAccelerated()) {
+    RTC_LOG(LS_INFO) << "Using FFmpeg D3D11VA decoder (priority 2)";
+    return ffmpeg_factory;
+  }
+#endif
+
+#elif defined(__linux__)
+  // Linux 平台优先级
+  
+#if defined(USE_FFMPEG_HW_DECODER)
+  // 1. 优先使用 FFmpeg VA-API
+  auto ffmpeg_factory = std::make_unique<ffmpeg_hw::FFmpegHWDecoderFactory>();
+  if (ffmpeg_factory->IsHardwareAccelerated()) {
+    RTC_LOG(LS_INFO) << "Using FFmpeg VA-API decoder (priority 1)";
+    return ffmpeg_factory;
+  }
+#endif
+
+#endif
+
+  // 3. 最后回退到软件解码器
+  RTC_LOG(LS_WARNING) << "Hardware acceleration not available, using software decoder";
+  return webrtc::CreateBuiltinVideoDecoderFactory();
+}
 
 RTCPeerConnectionFactoryImpl::RTCPeerConnectionFactoryImpl() {}
 
@@ -79,14 +126,22 @@ bool RTCPeerConnectionFactoryImpl::Initialize() {
   if (!rtc_peerconnection_factory_) {
     rtc_peerconnection_factory_ = CreatePeerConnectionFactory(
         network_thread_.get(), worker_thread_.get(), signaling_thread_.get(),
-        audio_device_module_, webrtc::CreateBuiltinAudioEncoderFactory(),
+        audio_device_module_, 
+        
+        // 音频编解码器
+        webrtc::CreateBuiltinAudioEncoderFactory(),
         webrtc::CreateBuiltinAudioDecoderFactory(),
+        
+        // 视频编码器（Encoder）：保持原样，用于发送视频
 #if defined(USE_INTEL_MEDIA_SDK)
-        CreateIntelVideoEncoderFactory(), CreateIntelVideoDecoderFactory(),
+        CreateIntelVideoEncoderFactory(),  // Intel 硬件编码
 #else
-        webrtc::CreateBuiltinVideoEncoderFactory(),
-        webrtc::CreateBuiltinVideoDecoderFactory(),
+        webrtc::CreateBuiltinVideoEncoderFactory(),  // 软件编码
 #endif
+        
+        // 视频解码器（Decoder）：使用智能回退机制，用于接收视频
+        CreateSmartVideoDecoderFactory(),
+        
         nullptr, audio_processing_impl_->GetAudioProcessing(), nullptr, nullptr,
         audio_transport_factory_);
   }
