@@ -1,7 +1,7 @@
 import("../webrtc.gni")
 
 declare_args() {
-  libwebrtc_intel_media_sdk = true
+  libwebrtc_intel_media_sdk = false
   libwebrtc_desktop_capture = true
   libwebrtc_ffmpeg_hw = true  # Enable FFmpeg hardware decoding
 }
@@ -222,18 +222,26 @@ rtc_shared_library("libwebrtc") {
     include_dirs += [ "third_party/ffmpeg/include" ]
     
     if (is_win) {
+      if (!defined(lib_dirs)) {
+        lib_dirs = []
+      }
+      lib_dirs += [ "third_party/ffmpeg/lib" ]
       libs += [
-        "third_party/ffmpeg/lib/avcodec_webrtc.lib",
-        "third_party/ffmpeg/lib/avutil_webrtc.lib",
-        "third_party/ffmpeg/lib/swscale_webrtc.lib",
+        "avcodec.lib",
+        "avutil.lib",
+        "swscale.lib",
         "d3d11.lib",
         "dxgi.lib",
       ]
     } else if (is_linux) {
+      if (!defined(lib_dirs)) {
+        lib_dirs = []
+      }
+      lib_dirs += [ "third_party/ffmpeg/lib" ]
       libs += [
-        "third_party/ffmpeg/lib/libavcodec_webrtc.so",
-        "third_party/ffmpeg/lib/libavutil_webrtc.so",
-        "third_party/ffmpeg/lib/libswscale_webrtc.so",
+        "avcodec",
+        "avutil",
+        "swscale",
         "va",
         "va-drm",
       ]
