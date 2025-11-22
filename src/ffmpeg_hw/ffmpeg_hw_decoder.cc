@@ -1,5 +1,7 @@
 #include "src/ffmpeg_hw/ffmpeg_hw_decoder.h"
 
+#include <string>
+
 #include "api/video/i420_buffer.h"
 #include "api/video/video_frame_buffer.h"
 #include "rtc_base/logging.h"
@@ -91,6 +93,25 @@ bool FFmpegHWDecoder::InitFFmpeg(webrtc::VideoCodecType codec_type) {
     return false;
   }
 
+  // Set optimization parameters for better decoding performance
+  codec_ctx_->thread_count = 0;  // Auto detect thread count
+  codec_ctx_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;  // Enable frame and slice threading
+  
+  // Low latency optimization - important for real-time video
+  codec_ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+  codec_ctx_->flags2 |= AV_CODEC_FLAG2_FAST;  // Fast decoding mode
+  
+  // Skip loop filter for better performance (slight quality tradeoff)
+  codec_ctx_->skip_loop_filter = AVDISCARD_NONREF;  // Skip loop filter for non-reference frames
+  
+  // Additional optimization flags
+  codec_ctx_->workaround_bugs = FF_BUG_AUTODETECT;
+  codec_ctx_->error_concealment = FF_EC_GUESS_MVS | FF_EC_DEBLOCK;
+  
+  RTC_LOG(LS_INFO) << "Decoder optimization parameters set: "
+                   << "threads=" << (codec_ctx_->thread_count == 0 ? "auto" : std::to_string(codec_ctx_->thread_count))
+                   << ", low_delay=true, fast_decode=true";
+
   // Initialize hardware device context
   int ret = av_hwdevice_ctx_create(&hw_device_ctx_, hw_device_type_, nullptr,
                                     nullptr, 0);
@@ -121,7 +142,20 @@ bool FFmpegHWDecoder::InitFFmpeg(webrtc::VideoCodecType codec_type) {
   }
 
   // Open codec
-  ret = avcodec_open2(codec_ctx_, codec_, nullptr);
+  AVDictionary* opts = nullptr;
+  
+  // Additional optimization options
+  av_dict_set(&opts, "threads", "auto", 0);  // Automatic thread count
+  av_dict_set(&opts, "refcounted_frames", "1", 0);  // Use reference counting for frames
+  
+  // Low latency settings
+  if (codec_id == AV_CODEC_ID_H264) {
+    av_dict_set(&opts, "tune", "zerolatency", 0);  // Zero latency tuning for H264
+  }
+  
+  ret = avcodec_open2(codec_ctx_, codec_, &opts);
+  av_dict_free(&opts);  // Free dictionary after use
+  
   if (ret < 0) {
     char errbuf[AV_ERROR_MAX_STRING_SIZE];
     av_strerror(ret, errbuf, sizeof(errbuf));
